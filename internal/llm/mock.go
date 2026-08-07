@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -14,15 +16,16 @@ import (
 // 它做的是真实的文本统计：抽关键词、找日期、数指标出现次数，
 // 让你在不花钱的情况下确认整条流水线（加载→分块→多轮→报告→推送）是通的。
 type mockClient struct {
-	model string
-	round int
+	model     string
+	round     int32 // atomic 安全自增，Map 阶段多个 goroutine 并发调 Chat
+	analyzeMu sync.Mutex
 }
 
 func (m *mockClient) Name() string { return "本地模拟引擎(未配置 API key)" }
 
 func (m *mockClient) Chat(ctx context.Context, msgs []Message) (*Response, error) {
 	start := time.Now()
-	m.round++
+	seq := atomic.AddInt32(&m.round, 1)
 
 	var input strings.Builder
 	for _, msg := range msgs {
@@ -38,7 +41,9 @@ func (m *mockClient) Chat(ctx context.Context, msgs []Message) (*Response, error
 	case <-time.After(120 * time.Millisecond):
 	}
 
-	out := m.analyze(text)
+	m.analyzeMu.Lock()
+	out := m.analyze(text, int(seq))
+	m.analyzeMu.Unlock()
 	inTok := len([]rune(text)) * 10 / 16
 	outTok := len([]rune(out)) * 10 / 16
 
@@ -52,8 +57,8 @@ func (m *mockClient) Chat(ctx context.Context, msgs []Message) (*Response, error
 		Elapsed:  time.Since(start),
 		Attempts: 1,
 		Mocked:   true,
-		RawReq:   fmt.Sprintf("[本地模拟] 输入 %d 字符 / %d 条消息", len([]rune(text)), len(msgs)),
-		RawResp:  "[本地模拟] 无网络请求",
+		RawReq:   fmt.Sprintf("[本地模拟 #%d] 输入 %d 字符 / %d 条消息", seq, len([]rune(text)), len(msgs)),
+		RawResp:  fmt.Sprintf("[本地模拟 #%d] 无网络请求", seq),
 	}, nil
 }
 
@@ -73,10 +78,10 @@ var indicators = []string{
 	"BTC", "ETH", "黄金", "现货", "合约", "杠杆",
 }
 
-func (m *mockClient) analyze(text string) string {
+func (m *mockClient) analyze(text string, seq int) string {
 	var sb strings.Builder
 
-	fmt.Fprintf(&sb, "# 本地模拟分析报告（第 %d 次调用）\n\n", m.round)
+	fmt.Fprintf(&sb, "# 本地模拟分析报告（第 %d 次调用）\n\n", seq)
 	sb.WriteString("> 当前未配置模型 API key，以下内容由本地统计引擎生成。\n")
 	sb.WriteString("> 它只做客观的文本计量，不产出任何行情判断——那需要真实模型。\n")
 	sb.WriteString("> 在 config.yaml 里填上 model.api_key 后重跑，即可得到真实的深度复盘。\n\n")

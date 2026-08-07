@@ -183,7 +183,7 @@ func sanitize(s string) string {
 	return out
 }
 
-// cleanup 删掉超过保留期的日志，免得跑久了塞满磁盘。
+// cleanup 删掉超过保留期的日志和报文，免得跑久了塞满磁盘。
 func (l *Logger) cleanup(dir string, keepDays int) {
 	cutoff := time.Now().AddDate(0, 0, -keepDays)
 	entries, err := os.ReadDir(dir)
@@ -191,15 +191,28 @@ func (l *Logger) cleanup(dir string, keepDays int) {
 		return
 	}
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".log") {
+		if e.IsDir() {
 			continue
 		}
-		day, err := time.Parse("2006-01-02", strings.TrimSuffix(e.Name(), ".log"))
-		if err != nil {
-			continue
+		if strings.HasSuffix(e.Name(), ".log") {
+			day, err := time.Parse("2006-01-02", strings.TrimSuffix(e.Name(), ".log"))
+			if err != nil || day.Before(cutoff) {
+				_ = os.Remove(filepath.Join(dir, e.Name()))
+			}
 		}
-		if day.Before(cutoff) {
-			_ = os.Remove(filepath.Join(dir, e.Name()))
+	}
+
+	// dumps 子目录也是按日期命名的，一起清
+	dumpsDir := filepath.Join(dir, "dumps")
+	if entries, err := os.ReadDir(dumpsDir); err == nil {
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			day, err := time.Parse("2006-01-02", e.Name())
+			if err != nil || day.Before(cutoff) {
+				_ = os.RemoveAll(filepath.Join(dumpsDir, e.Name()))
+			}
 		}
 	}
 }

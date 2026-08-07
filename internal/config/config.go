@@ -329,6 +329,9 @@ func (c *Config) normalize() error {
 	default:
 		return fmt.Errorf("report.format 只支持 markdown/json/html/all，不能是 %q", c.Report.Format)
 	}
+	if c.Review.TemperatureDecay < 0 || c.Review.TemperatureDecay >= 1 {
+		return fmt.Errorf("review.temperature_decay 得在 0~1 之间（不含1），当前是 %.2f。设 0 表示不衰减", c.Review.TemperatureDecay)
+	}
 	if c.Fetch.FearGreed.Limit <= 0 {
 		c.Fetch.FearGreed.Limit = 365
 	}

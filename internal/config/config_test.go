@@ -308,3 +308,37 @@ func TestFetchDefaultsWhenZero(t *testing.T) {
 	}
 }
 
+func TestTemperatureDecayOutOfRange(t *testing.T) {
+	for _, v := range []string{"1.0", "1.5", "-0.1"} {
+		p := writeTemp(t, `
+review:
+  temperature_decay: `+v+`
+`)
+		if _, err := Load(p); err == nil {
+			t.Errorf("temperature_decay=%s 应报错", v)
+		}
+	}
+}
+
+func TestTemperatureDecayValidRange(t *testing.T) {
+	p := writeTemp(t, `
+review:
+  temperature_decay: 0.05
+`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatalf("0.05 是合法值，不应报错: %v", err)
+	}
+	if c.Review.TemperatureDecay != 0.05 {
+		t.Errorf("decay = %v", c.Review.TemperatureDecay)
+	}
+	// 0 表示不衰减
+	c2, err := Load(writeTemp(t, `review: {temperature_decay: 0}`))
+	if err != nil {
+		t.Fatalf("0 是合法值: %v", err)
+	}
+	if c2.Review.TemperatureDecay != 0 {
+		t.Errorf("decay 应为 0，实际 %v", c2.Review.TemperatureDecay)
+	}
+}
+
