@@ -216,3 +216,95 @@ model:
 		t.Errorf("末尾斜杠没去掉: %q", c.Model.BaseURL)
 	}
 }
+
+func TestReportFormatValidation(t *testing.T) {
+	p := writeTemp(t, `
+report:
+  format: pdf
+`)
+	if _, err := Load(p); err == nil {
+		t.Error("不支持的格式应该报错")
+	}
+}
+
+func TestReportFormatAll(t *testing.T) {
+	p := writeTemp(t, `
+report:
+  format: all
+`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Report.Format != "all" {
+		t.Errorf("format = %q", c.Report.Format)
+	}
+}
+
+func TestReviewTemperatureDecay(t *testing.T) {
+	p := writeTemp(t, `
+review:
+  temperature_decay: 0.05
+  round_themes:
+    - 我的主题一
+    - 我的主题二
+`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Review.TemperatureDecay != 0.05 {
+		t.Errorf("decay = %v", c.Review.TemperatureDecay)
+	}
+	if len(c.Review.RoundThemes) != 2 || c.Review.RoundThemes[0] != "我的主题一" {
+		t.Errorf("round_themes = %v", c.Review.RoundThemes)
+	}
+}
+
+func TestNewFetchSources(t *testing.T) {
+	p := writeTemp(t, `
+fetch:
+  feargreed:
+    limit: 200
+  coingecko:
+    coins:
+      - bitcoin
+      - tether
+    days: 730
+  vix:
+    days: 1000
+`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Fetch.FearGreed.Limit != 200 {
+		t.Errorf("feargreed.limit = %d", c.Fetch.FearGreed.Limit)
+	}
+	if len(c.Fetch.CoinGecko.Coins) != 2 || c.Fetch.CoinGecko.Coins[1] != "tether" {
+		t.Errorf("coingecko.coins = %v", c.Fetch.CoinGecko.Coins)
+	}
+	if c.Fetch.CoinGecko.Days != 730 {
+		t.Errorf("coingecko.days = %d", c.Fetch.CoinGecko.Days)
+	}
+	if c.Fetch.VIX.Days != 1000 {
+		t.Errorf("vix.days = %d", c.Fetch.VIX.Days)
+	}
+}
+
+func TestFetchDefaultsWhenZero(t *testing.T) {
+	c, _ := Load("")
+	if c.Fetch.FearGreed.Limit != 365 {
+		t.Errorf("默认 feargreed.limit 应为 365，实际 %d", c.Fetch.FearGreed.Limit)
+	}
+	if len(c.Fetch.CoinGecko.Coins) != 2 {
+		t.Errorf("默认 coingecko.coins 应有 2 个，实际 %d", len(c.Fetch.CoinGecko.Coins))
+	}
+	if c.Fetch.CoinGecko.Days != 365 {
+		t.Errorf("默认 coingecko.days 应为 365，实际 %d", c.Fetch.CoinGecko.Days)
+	}
+	if c.Fetch.VIX.Days != 500 {
+		t.Errorf("默认 vix.days 应为 500，实际 %d", c.Fetch.VIX.Days)
+	}
+}
+

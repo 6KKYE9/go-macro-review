@@ -51,6 +51,13 @@ type Options struct {
 	ProxyURL    string
 }
 
+// WithTemp 返回一份拷贝，只改温度，其余不变。
+// 多轮迭代时逐轮降温用。
+func (o Options) WithTemp(t float64) Options {
+	o.Temperature = t
+	return o
+}
+
 // New 有 key 走真实接口，没 key 走本地模拟，保证流程随时能跑通。
 func New(o Options) Client {
 	if strings.TrimSpace(o.APIKey) == "" {

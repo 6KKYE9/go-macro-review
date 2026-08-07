@@ -16,6 +16,7 @@ type Config struct {
 	Fetch   Fetch
 	Git     Git
 	Log     Log
+	Report  Report
 }
 
 type Project struct {
@@ -50,25 +51,43 @@ type Context struct {
 }
 
 type Review struct {
-	Rounds       int
-	MinWordsCN   int
-	Indicators   []string
-	FocusYears   int
-	SkipMapPhase bool
+	Rounds           int
+	MinWordsCN       int
+	Indicators       []string
+	FocusYears       int
+	SkipMapPhase     bool
+	TemperatureDecay float64  // 每轮温度衰减幅度，0 不衰减
+	RoundThemes      []string // 自定义每轮主题，空则用默认
 }
 
 type Fetch struct {
-	Enabled  bool
-	Sources  []string
-	FOMCFrom int
-	Klines   Klines
-	ProxyURL string
+	Enabled   bool
+	Sources   []string
+	FOMCFrom  int
+	Klines    Klines
+	FearGreed FearGreed
+	CoinGecko CoinGecko
+	VIX       VIX
+	ProxyURL  string
 }
 
 type Klines struct {
 	Symbols  []string
 	Interval string
 	Limit    int
+}
+
+type FearGreed struct {
+	Limit int // 天数，默认 365
+}
+
+type CoinGecko struct {
+	Coins []string // 币种ID，如 ["bitcoin","ethereum"]
+	Days  int      // 天数，默认 365
+}
+
+type VIX struct {
+	Days int // 数据点数，默认 500
 }
 
 type Git struct {
@@ -88,6 +107,10 @@ type Log struct {
 	MaxDumpChars int
 	ConsoleColor bool
 	KeepDays     int
+}
+
+type Report struct {
+	Format string // markdown / json / html / all
 }
 
 // Load 读配置文件。文件不存在时不报错，直接用默认值，
@@ -138,10 +161,11 @@ func defaults() *Config {
 			MergeSmallFiles: true,
 		},
 		Review: Review{
-			Rounds:     5,
-			MinWordsCN: 10000,
-			Indicators: []string{"RSI", "MACD", "EMA", "资金费率", "美债收益率", "美元指数"},
-			FocusYears: 3,
+			Rounds:           5,
+			MinWordsCN:       10000,
+			Indicators:       []string{"RSI", "MACD", "EMA", "资金费率", "美债收益率", "美元指数"},
+			FocusYears:       3,
+			TemperatureDecay: 0.0,
 		},
 		Fetch: Fetch{
 			Enabled:  false,
@@ -152,6 +176,12 @@ func defaults() *Config {
 				Interval: "1h",
 				Limit:    1000,
 			},
+			FearGreed: FearGreed{Limit: 365},
+			CoinGecko: CoinGecko{
+				Coins: []string{"bitcoin", "ethereum"},
+				Days:  365,
+			},
+			VIX: VIX{Days: 500},
 		},
 		Git: Git{
 			Enabled:       true,
@@ -166,6 +196,9 @@ func defaults() *Config {
 			MaxDumpChars: 0,
 			ConsoleColor: true,
 			KeepDays:     30,
+		},
+		Report: Report{
+			Format: "markdown",
 		},
 	}
 }
@@ -201,6 +234,10 @@ func apply(c *Config, r *node) {
 	}
 	c.Review.FocusYears = r.int(c.Review.FocusYears, "review", "focus_years")
 	c.Review.SkipMapPhase = r.bool(c.Review.SkipMapPhase, "review", "skip_map_phase")
+	c.Review.TemperatureDecay = r.float(c.Review.TemperatureDecay, "review", "temperature_decay")
+	if v := r.strList("review", "round_themes"); len(v) > 0 {
+		c.Review.RoundThemes = v
+	}
 
 	c.Fetch.Enabled = r.bool(c.Fetch.Enabled, "fetch", "enabled")
 	if v := r.strList("fetch", "sources"); len(v) > 0 {
@@ -213,6 +250,12 @@ func apply(c *Config, r *node) {
 	}
 	c.Fetch.Klines.Interval = r.str(c.Fetch.Klines.Interval, "fetch", "klines", "interval")
 	c.Fetch.Klines.Limit = r.int(c.Fetch.Klines.Limit, "fetch", "klines", "limit")
+	c.Fetch.FearGreed.Limit = r.int(c.Fetch.FearGreed.Limit, "fetch", "feargreed", "limit")
+	if v := r.strList("fetch", "coingecko", "coins"); len(v) > 0 {
+		c.Fetch.CoinGecko.Coins = v
+	}
+	c.Fetch.CoinGecko.Days = r.int(c.Fetch.CoinGecko.Days, "fetch", "coingecko", "days")
+	c.Fetch.VIX.Days = r.int(c.Fetch.VIX.Days, "fetch", "vix", "days")
 
 	c.Git.Enabled = r.bool(c.Git.Enabled, "git", "enabled")
 	c.Git.RemoteURL = r.str(c.Git.RemoteURL, "git", "remote_url")
@@ -228,6 +271,8 @@ func apply(c *Config, r *node) {
 	c.Log.MaxDumpChars = r.int(c.Log.MaxDumpChars, "log", "max_dump_chars")
 	c.Log.ConsoleColor = r.bool(c.Log.ConsoleColor, "log", "console_color")
 	c.Log.KeepDays = r.int(c.Log.KeepDays, "log", "keep_days")
+
+	c.Report.Format = r.str(c.Report.Format, "report", "format")
 }
 
 // 环境变量优先级高于配置文件，方便 CI 里注入密钥而不落盘。
@@ -275,6 +320,26 @@ func (c *Config) normalize() error {
 	c.Model.BaseURL = strings.TrimRight(c.Model.BaseURL, "/")
 	if c.Git.Branch == "" {
 		c.Git.Branch = "main"
+	}
+	if c.Report.Format == "" {
+		c.Report.Format = "markdown"
+	}
+	switch c.Report.Format {
+	case "markdown", "json", "html", "all":
+	default:
+		return fmt.Errorf("report.format 只支持 markdown/json/html/all，不能是 %q", c.Report.Format)
+	}
+	if c.Fetch.FearGreed.Limit <= 0 {
+		c.Fetch.FearGreed.Limit = 365
+	}
+	if c.Fetch.CoinGecko.Days <= 0 {
+		c.Fetch.CoinGecko.Days = 365
+	}
+	if len(c.Fetch.CoinGecko.Coins) == 0 {
+		c.Fetch.CoinGecko.Coins = []string{"bitcoin", "ethereum"}
+	}
+	if c.Fetch.VIX.Days <= 0 {
+		c.Fetch.VIX.Days = 500
 	}
 	return nil
 }

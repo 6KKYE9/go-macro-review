@@ -162,7 +162,7 @@ func run() error {
 		return nil
 	}
 
-	client := llm.New(llm.Options{
+	clientOpts := llm.Options{
 		BaseURL:     cfg.Model.BaseURL,
 		APIKey:      cfg.Model.APIKey,
 		Model:       cfg.Model.Name,
@@ -171,15 +171,19 @@ func run() error {
 		Timeout:     time.Duration(cfg.Model.TimeoutSec) * time.Second,
 		Retry:       cfg.Model.Retry,
 		ProxyURL:    cfg.Fetch.ProxyURL,
-	})
+	}
+	client := llm.New(clientOpts)
 	if cfg.MockMode() {
 		log.Warnf("没检测到 API key，走本地模拟引擎。流程会完整跑通，但不会有真实分析结论。")
 		log.Warnf("要出真报告，在 %s 里填 model.api_key，或设环境变量 MACRO_API_KEY", *cfgPath)
 	} else {
 		log.Infof("模型: %s @ %s", cfg.Model.Name, cfg.Model.BaseURL)
+		if cfg.Review.TemperatureDecay > 0 {
+			log.Infof("温度衰减：每轮降低 %.0f%%，最终不低于 0.1", cfg.Review.TemperatureDecay*100)
+		}
 	}
 
-	engine := review.NewEngine(cfg, client, log)
+	engine := review.NewEngine(cfg, client, clientOpts, log)
 	result, err := engine.Run(ctx, chunks)
 	if err != nil {
 		return err
@@ -193,7 +197,7 @@ func run() error {
 		Stats:       stats,
 		Chunks:      chunks,
 		Result:      result,
-	})
+	}, cfg.Report.Format)
 	if err != nil {
 		return err
 	}
@@ -225,8 +229,17 @@ func run() error {
 func runFetch(ctx context.Context, cfg *config.Config, log *logx.Logger) error {
 	log.Section("采集公开数据")
 	f := fetcher.New(cfg.Paths.Materials, cfg.Fetch.ProxyURL, log.Infof)
-	reports := f.Run(ctx, cfg.Fetch.Sources, cfg.Fetch.FOMCFrom,
-		cfg.Fetch.Klines.Symbols, cfg.Fetch.Klines.Interval, cfg.Fetch.Klines.Limit)
+	reports := f.Run(ctx, fetcher.RunOptions{
+		Sources:      cfg.Fetch.Sources,
+		FOMCFrom:     cfg.Fetch.FOMCFrom,
+		KlineSymbols: cfg.Fetch.Klines.Symbols,
+		KlineInterval: cfg.Fetch.Klines.Interval,
+		KlineLimit:   cfg.Fetch.Klines.Limit,
+		FearGreedLimit: cfg.Fetch.FearGreed.Limit,
+		CoinGeckoCoins: cfg.Fetch.CoinGecko.Coins,
+		CoinGeckoDays:  cfg.Fetch.CoinGecko.Days,
+		VIXDays:        cfg.Fetch.VIX.Days,
+	})
 	var failed int
 	for _, r := range reports {
 		if r.Err != nil {
@@ -301,6 +314,9 @@ func initProject(wd, cfgPath string) error {
 		filepath.Join("materials", "onchain"),
 		filepath.Join("materials", "stablecoin"),
 		filepath.Join("materials", "regulation"),
+		filepath.Join("materials", "feargreed"),
+		filepath.Join("materials", "coingecko"),
+		filepath.Join("materials", "vix"),
 		"reports",
 		"logs",
 		".cache",

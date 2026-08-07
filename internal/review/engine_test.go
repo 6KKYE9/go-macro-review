@@ -94,7 +94,7 @@ func mkChunks(n int) []chunker.Chunk {
 func TestRunCallsMapThenReduceThenRounds(t *testing.T) {
 	cfg, log := testSetup(t, 3)
 	fc := &fakeClient{}
-	e := NewEngine(cfg, fc, log)
+	e := NewEngine(cfg, fc, llm.Options{}, log)
 
 	res, err := e.Run(context.Background(), mkChunks(2))
 	if err != nil {
@@ -118,7 +118,7 @@ func TestContextAccumulatesAcrossRounds(t *testing.T) {
 	cfg, log := testSetup(t, 4)
 	cfg.Context.MaxTokens = 1000000 // 给足预算，确保不触发压缩
 	fc := &fakeClient{}
-	e := NewEngine(cfg, fc, log)
+	e := NewEngine(cfg, fc, llm.Options{}, log)
 
 	if _, err := e.Run(context.Background(), mkChunks(1)); err != nil {
 		t.Fatal(err)
@@ -150,7 +150,7 @@ func TestContextAccumulatesAcrossRounds(t *testing.T) {
 func TestSystemPromptAlwaysFirst(t *testing.T) {
 	cfg, log := testSetup(t, 3)
 	fc := &fakeClient{}
-	e := NewEngine(cfg, fc, log)
+	e := NewEngine(cfg, fc, llm.Options{}, log)
 	if _, err := e.Run(context.Background(), mkChunks(1)); err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestBudgetCompressionKicksIn(t *testing.T) {
 	cfg.Context.CharsPerToken = 1.0
 	// 预算 = 2500 字符，让每次回复都很长，逼出压缩
 	fc := &fakeClient{replies: []string{strings.Repeat("回复内容。", 300)}}
-	e := NewEngine(cfg, fc, log)
+	e := NewEngine(cfg, fc, llm.Options{}, log)
 
 	res, err := e.Run(context.Background(), mkChunks(1))
 	if err != nil {
@@ -197,7 +197,7 @@ func TestCompressionKeepsSystemAndRecentRounds(t *testing.T) {
 	cfg.Context.MaxTokens = 2000
 	cfg.Context.ReserveOutput = 200
 	cfg.Context.CharsPerToken = 1.0
-	e := NewEngine(cfg, &fakeClient{}, log)
+	e := NewEngine(cfg, &fakeClient{}, llm.Options{}, log)
 
 	msgs := []llm.Message{
 		{Role: "system", Content: "系统提示"},
@@ -227,7 +227,7 @@ func TestCompressionKeepsSystemAndRecentRounds(t *testing.T) {
 func TestNoCompressionWhenWithinBudget(t *testing.T) {
 	cfg, log := testSetup(t, 2)
 	cfg.Context.MaxTokens = 100000
-	e := NewEngine(cfg, &fakeClient{}, log)
+	e := NewEngine(cfg, &fakeClient{}, llm.Options{}, log)
 
 	msgs := []llm.Message{
 		{Role: "system", Content: "系统"},
@@ -247,7 +247,7 @@ func TestPartialMapFailureStillProceeds(t *testing.T) {
 	cfg, log := testSetup(t, 2)
 	cfg.Model.Concurrency = 1 // 串行才能精确控制哪次失败
 	fc := &fakeClient{failAt: 2, failErr: fmt.Errorf("模拟接口故障")}
-	e := NewEngine(cfg, fc, log)
+	e := NewEngine(cfg, fc, llm.Options{}, log)
 
 	res, err := e.Run(context.Background(), mkChunks(3))
 	if err != nil {
@@ -273,7 +273,7 @@ func TestAllMapFailureReturnsError(t *testing.T) {
 	cfg.Model.Concurrency = 1
 	cfg.Model.Retry = 0
 	fc := &alwaysFailClient{}
-	e := NewEngine(cfg, fc, log)
+	e := NewEngine(cfg, fc, llm.Options{}, log)
 
 	if _, err := e.Run(context.Background(), mkChunks(2)); err == nil {
 		t.Error("全部素材包都失败时应该报错退出")
@@ -293,7 +293,7 @@ func TestRoundFailureKeepsEarlierResults(t *testing.T) {
 	cfg.Model.Concurrency = 1
 	cfg.Review.SkipMapPhase = true
 	fc := &fakeClient{failAt: 3, failErr: fmt.Errorf("第三次调用失败")}
-	e := NewEngine(cfg, fc, log)
+	e := NewEngine(cfg, fc, llm.Options{}, log)
 
 	res, err := e.Run(context.Background(), mkChunks(1))
 	if err != nil {
@@ -308,7 +308,7 @@ func TestSkipMapPhaseAvoidsExtraCalls(t *testing.T) {
 	cfg, log := testSetup(t, 1)
 	cfg.Review.SkipMapPhase = true
 	fc := &fakeClient{}
-	e := NewEngine(cfg, fc, log)
+	e := NewEngine(cfg, fc, llm.Options{}, log)
 
 	if _, err := e.Run(context.Background(), mkChunks(3)); err != nil {
 		t.Fatal(err)
@@ -332,7 +332,7 @@ func TestSkipMapPhaseAvoidsExtraCalls(t *testing.T) {
 func TestTokenAccounting(t *testing.T) {
 	cfg, log := testSetup(t, 2)
 	fc := &fakeClient{}
-	e := NewEngine(cfg, fc, log)
+	e := NewEngine(cfg, fc, llm.Options{}, log)
 
 	res, err := e.Run(context.Background(), mkChunks(2))
 	if err != nil {
@@ -356,7 +356,7 @@ func TestContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // 立刻取消
 
-	e := NewEngine(cfg, &slowClient{}, log)
+	e := NewEngine(cfg, &slowClient{}, llm.Options{}, log)
 	_, err := e.Run(ctx, mkChunks(1))
 	if err == nil {
 		t.Error("上下文取消后应该中止")
@@ -379,7 +379,7 @@ func TestRoundPromptsDiffer(t *testing.T) {
 	// 每轮换角度，否则模型只会把上轮的话换个说法
 	seen := map[string]bool{}
 	for r := 2; r <= 5; r++ {
-		p := buildRoundPrompt(r, []string{"RSI"}, 3, 1000)
+		p := buildRoundPrompt(r, []string{"RSI"}, 3, 1000, "")
 		if seen[p] {
 			t.Errorf("第 %d 轮提示词和之前某轮重复了", r)
 		}
@@ -408,5 +408,49 @@ func TestMapPromptCarriesFullBody(t *testing.T) {
 	p := buildMapPrompt(chunkInfo{Category: "c", Body: body}, []string{"RSI"}, 3)
 	if !strings.Contains(p, body) {
 		t.Error("素材正文没有完整进入提示词")
+	}
+}
+
+func TestBuildRoundPromptWithCustomTheme(t *testing.T) {
+	p := buildRoundPrompt(2, []string{"RSI"}, 3, 1000, "流动性分析")
+	if !strings.Contains(p, "流动性分析") {
+		t.Error("自定义主题没有出现在提示词里")
+	}
+	// 自定义主题时不该出现默认的硬编码内容
+	if strings.Contains(p, "数据校验与结论证伪") {
+		t.Error("传了自定义主题，不应该还出现默认主题文字")
+	}
+}
+
+func TestBuildRoundPromptCustomVsDefault(t *testing.T) {
+	def := buildRoundPrompt(2, []string{"RSI"}, 3, 1000, "")
+	cust := buildRoundPrompt(2, []string{"RSI"}, 3, 1000, "自定义角度")
+	if def == cust {
+		t.Error("传空字符串和传自定义主题的提示词不该一样")
+	}
+	empty := buildRoundPrompt(2, []string{"RSI"}, 3, 1000, "")
+	if empty != def {
+		t.Error("空字符串应走默认主题路径")
+	}
+}
+
+func TestRoundThemeMethod(t *testing.T) {
+	cfg, _ := config.Load("")
+	cfg.Review.RoundThemes = []string{"自定义A", "自定义B"}
+	e := &Engine{cfg: cfg}
+	if got := e.roundTheme(2); got != "自定义A" {
+		t.Errorf("第2轮主题应为自定义A，实际 %q", got)
+	}
+	if got := e.roundTheme(3); got != "自定义B" {
+		t.Errorf("第3轮主题应为自定义B，实际 %q", got)
+	}
+	// 超出 themes 长度应回退到默认
+	if got := e.roundTheme(5); got == "自定义A" || got == "自定义B" {
+		t.Errorf("第5轮没有对应主题，应回退默认，实际 %q", got)
+	}
+	// 空白字符串也回退默认
+	cfg.Review.RoundThemes = []string{"", "  "}
+	if got := e.roundTheme(2); got == "" || got == " " {
+		t.Errorf("空白主题应回退默认")
 	}
 }

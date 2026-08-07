@@ -44,13 +44,14 @@ type Result struct {
 }
 
 type Engine struct {
-	cfg    *config.Config
-	client llm.Client
-	log    *logx.Logger
+	cfg        *config.Config
+	client     llm.Client
+	clientOpts llm.Options
+	log        *logx.Logger
 }
 
-func NewEngine(cfg *config.Config, client llm.Client, log *logx.Logger) *Engine {
-	return &Engine{cfg: cfg, client: client, log: log}
+func NewEngine(cfg *config.Config, client llm.Client, opts llm.Options, log *logx.Logger) *Engine {
+	return &Engine{cfg: cfg, client: client, clientOpts: opts, log: log}
 }
 
 // Run 完整流程：Map 分批精读 → Reduce 汇总 → 多轮深化。
@@ -97,24 +98,34 @@ func (e *Engine) Run(ctx context.Context, chunks []chunker.Chunk) (*Result, erro
 	e.logRound(1, r1)
 
 	for round := 2; round <= e.cfg.Review.Rounds; round++ {
-		e.log.Section(fmt.Sprintf("阶段二：深度推演 · 第 %d 轮", round))
+		theme := e.roundTheme(round)
+		e.log.Section(fmt.Sprintf("阶段二：深度推演 · 第 %d 轮 · %s", round, theme))
 
 		prompt := buildRoundPrompt(round, e.cfg.Review.Indicators,
-			e.cfg.Review.FocusYears, e.cfg.Review.MinWordsCN)
+			e.cfg.Review.FocusYears, e.cfg.Review.MinWordsCN, theme)
 		candidate := append(history, llm.Message{Role: "user", Content: prompt})
 
 		// 累加式上下文迟早会撑爆窗口。撑不下时把最早的轮次压成摘要，
 		// 保留 system 和最近两轮原文——直接报错退出等于前面几轮白跑了。
 		candidate = e.fitBudget(candidate, round)
 
-		r, err := e.call(ctx, candidate, fmt.Sprintf("第%d轮_深度推演", round))
+		cl := e.client
+		if e.cfg.Review.TemperatureDecay > 0 && !e.cfg.MockMode() {
+			t := e.cfg.Model.Temperature * (1 - e.cfg.Review.TemperatureDecay*float64(round-1))
+			if t < 0.1 {
+				t = 0.1
+			}
+			cl = llm.New(e.clientOpts.WithTemp(t))
+			e.log.Debugf("第 %d 轮温度：%.3f → %.3f", round, e.cfg.Model.Temperature, t)
+		}
+		r, err := e.callWith(ctx, cl, candidate, fmt.Sprintf("第%d轮_深度推演", round))
 		if err != nil {
 			e.log.Errorf("第 %d 轮失败，保留已完成的 %d 轮结果: %v", round, len(res.Rounds), err)
 			break
 		}
 		history = append(candidate, llm.Message{Role: "assistant", Content: r.Content})
 		res.Rounds = append(res.Rounds, RoundResult{
-			Round: round, Title: roundTitle(round), Content: r.Content,
+			Round: round, Title: theme, Content: r.Content,
 			PromptTokens: r.Usage.PromptTokens, OutputTokens: r.Usage.CompletionTokens,
 			TotalTokens: r.Usage.TotalTokens, Elapsed: r.Elapsed, Calls: 1, Mocked: r.Mocked,
 		})
@@ -138,6 +149,16 @@ func roundTitle(r int) string {
 	default:
 		return "综合结论与前瞻框架"
 	}
+}
+
+// roundTheme 从配置里取本轮主题，没配就用默认。
+func (e *Engine) roundTheme(round int) string {
+	idx := round - 2 // 第 2 轮对应 themes[0]
+	themes := e.cfg.Review.RoundThemes
+	if idx >= 0 && idx < len(themes) && strings.TrimSpace(themes[idx]) != "" {
+		return strings.TrimSpace(themes[idx])
+	}
+	return roundTitle(round)
 }
 
 func (e *Engine) runMap(ctx context.Context, chunks []chunker.Chunk) ([]string, int, int, error) {
@@ -278,6 +299,10 @@ func maxInt(a, b int) int {
 }
 
 func (e *Engine) call(ctx context.Context, msgs []llm.Message, tag string) (*llm.Response, error) {
+	return e.callWith(ctx, e.client, msgs, tag)
+}
+
+func (e *Engine) callWith(ctx context.Context, cl llm.Client, msgs []llm.Message, tag string) (*llm.Response, error) {
 	inChars := 0
 	for _, m := range msgs {
 		inChars += len([]rune(m.Content))
@@ -287,7 +312,7 @@ func (e *Engine) call(ctx context.Context, msgs []llm.Message, tag string) (*llm
 	if e.cfg.Log.DumpRequest {
 		var sb strings.Builder
 		fmt.Fprintf(&sb, "=== 请求 %s ===\n模型: %s\n消息数: %d\n输入字符: %d\n\n",
-			tag, e.client.Name(), len(msgs), inChars)
+			tag, cl.Name(), len(msgs), inChars)
 		for i, m := range msgs {
 			fmt.Fprintf(&sb, "----- [%d] role=%s (%d 字符) -----\n%s\n\n",
 				i+1, m.Role, len([]rune(m.Content)), m.Content)
@@ -297,7 +322,7 @@ func (e *Engine) call(ctx context.Context, msgs []llm.Message, tag string) (*llm
 		}
 	}
 
-	r, err := e.client.Chat(ctx, msgs)
+	r, err := cl.Chat(ctx, msgs)
 	if err != nil {
 		return nil, err
 	}

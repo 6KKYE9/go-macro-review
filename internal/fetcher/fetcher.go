@@ -50,18 +50,36 @@ type Report struct {
 	Err    error
 }
 
-func (f *Fetcher) Run(ctx context.Context, sources []string, fomcFrom int, symbols []string, interval string, limit int) []Report {
+type RunOptions struct {
+	Sources        []string
+	FOMCFrom       int
+	KlineSymbols   []string
+	KlineInterval  string
+	KlineLimit     int
+	FearGreedLimit int
+	CoinGeckoCoins []string
+	CoinGeckoDays  int
+	VIXDays        int
+}
+
+func (f *Fetcher) Run(ctx context.Context, opts RunOptions) []Report {
 	var reports []Report
-	for _, s := range sources {
+	for _, s := range opts.Sources {
 		switch strings.ToLower(strings.TrimSpace(s)) {
 		case "fomc":
-			reports = append(reports, f.fetchFOMC(ctx, fomcFrom))
+			reports = append(reports, f.fetchFOMC(ctx, opts.FOMCFrom))
 		case "treasury":
-			reports = append(reports, f.fetchTreasury(ctx, fomcFrom))
+			reports = append(reports, f.fetchTreasury(ctx, opts.FOMCFrom))
 		case "klines":
-			reports = append(reports, f.fetchKlines(ctx, symbols, interval, limit))
+			reports = append(reports, f.fetchKlines(ctx, opts.KlineSymbols, opts.KlineInterval, opts.KlineLimit))
+		case "feargreed":
+			reports = append(reports, f.fetchFearGreed(ctx, opts.FearGreedLimit))
+		case "coingecko":
+			reports = append(reports, f.fetchCoinGecko(ctx, opts.CoinGeckoCoins, opts.CoinGeckoDays))
+		case "vix":
+			reports = append(reports, f.fetchVIX(ctx, opts.VIXDays))
 		default:
-			reports = append(reports, Report{Source: s, Err: fmt.Errorf("不认识的数据源")})
+			reports = append(reports, Report{Source: s, Err: fmt.Errorf("不认识的数据源，支持: fomc/treasury/klines/feargreed/coingecko/vix")})
 		}
 	}
 	return reports
@@ -314,4 +332,156 @@ func htmlToText(s string) string {
 	}
 	out := strings.Join(lines, "\n")
 	return reSpace.ReplaceAllString(out, "\n\n")
+}
+
+// fetchFearGreed 从 alternative.me 拉恐惧贪婪指数。完全免费无需密钥。
+func (f *Fetcher) fetchFearGreed(ctx context.Context, limit int) Report {
+	rep := Report{Source: "恐惧贪婪指数"}
+	outDir := filepath.Join(f.dir, "feargreed")
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		rep.Err = err
+		return rep
+	}
+
+	u := fmt.Sprintf("https://api.alternative.me/fng/?limit=%d&format=json", limit)
+	body, err := f.get(ctx, u)
+	if err != nil {
+		rep.Err = fmt.Errorf("抓取恐惧贪婪指数失败: %w", err)
+		return rep
+	}
+
+	var result struct {
+		Data []struct {
+			Value          string `json:"value"`
+			Classification string `json:"value_classification"`
+			Timestamp      string `json:"timestamp"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		rep.Err = fmt.Errorf("解析恐惧贪婪指数失败: %w", err)
+		return rep
+	}
+
+	var sb strings.Builder
+	sb.WriteString("date,value,classification\n")
+	for i := len(result.Data) - 1; i >= 0; i-- {
+		d := result.Data[i]
+		ts, _ := strconv.ParseInt(d.Timestamp, 10, 64)
+		t := time.Unix(ts, 0).Format("2006-01-02")
+		fmt.Fprintf(&sb, "%s,%s,%s\n", t, d.Value, d.Classification)
+	}
+
+	target := filepath.Join(outDir, fmt.Sprintf("fear_greed_%s.csv", time.Now().Format("20060102")))
+	if err := os.WriteFile(target, []byte(sb.String()), 0o644); err != nil {
+		rep.Err = err
+		return rep
+	}
+	rep.Files = 1
+	rep.Bytes = int64(sb.Len())
+	f.logf("已保存恐惧贪婪指数，%d 天数据", len(result.Data))
+	return rep
+}
+
+// fetchCoinGecko 拉 CoinGecko 市值历史。免费层有速率限制，注意控速。
+func (f *Fetcher) fetchCoinGecko(ctx context.Context, coins []string, days int) Report {
+	rep := Report{Source: "CoinGecko 市值"}
+	outDir := filepath.Join(f.dir, "coingecko")
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		rep.Err = err
+		return rep
+	}
+
+	for _, coin := range coins {
+		coin = strings.TrimSpace(strings.ToLower(coin))
+		if coin == "" {
+			continue
+		}
+		u := fmt.Sprintf("https://api.coingecko.com/api/v3/coins/%s/market_chart?vs_currency=usd&days=%d", coin, days)
+		body, err := f.get(ctx, u)
+		if err != nil {
+			f.logf("抓取 %s 市值失败: %v", coin, err)
+			continue
+		}
+
+		var result struct {
+			MarketCaps   [][]float64 `json:"market_caps"`
+			TotalVolumes [][]float64 `json:"total_volumes"`
+		}
+		if err := json.Unmarshal(body, &result); err != nil {
+			f.logf("解析 %s 市值失败: %v", coin, err)
+			continue
+		}
+
+		var sb strings.Builder
+		sb.WriteString("date,market_cap_usd,volume_usd\n")
+		n := len(result.MarketCaps)
+		if len(result.TotalVolumes) < n {
+			n = len(result.TotalVolumes)
+		}
+		for i := 0; i < n; i++ {
+			if len(result.MarketCaps[i]) < 2 {
+				continue
+			}
+			ts := time.UnixMilli(int64(result.MarketCaps[i][0])).Format("2006-01-02")
+			vol := 0.0
+			if i < len(result.TotalVolumes) && len(result.TotalVolumes[i]) >= 2 {
+				vol = result.TotalVolumes[i][1]
+			}
+			fmt.Fprintf(&sb, "%s,%.0f,%.0f\n", ts, result.MarketCaps[i][1], vol)
+		}
+
+		target := filepath.Join(outDir, fmt.Sprintf("%s_market_%s.csv", coin, time.Now().Format("20060102")))
+		if err := os.WriteFile(target, []byte(sb.String()), 0o644); err != nil {
+			f.logf("写入 %s 失败: %v", target, err)
+			continue
+		}
+		rep.Files++
+		rep.Bytes += int64(sb.Len())
+		f.logf("已保存 %s 市值数据，%d 行", coin, n)
+
+		time.Sleep(2 * time.Second) // CoinGecko 免费层限每分钟 10-30 次
+	}
+	if rep.Files == 0 && rep.Err == nil {
+		rep.Err = fmt.Errorf("一份都没抓到，CoinGecko 可能限流了，过几分钟再试")
+	}
+	return rep
+}
+
+// fetchVIX 从 Yahoo Finance 拉 CBOE 波动率指数历史日线。免费公开，无需密钥。
+func (f *Fetcher) fetchVIX(ctx context.Context, limit int) Report {
+	rep := Report{Source: "VIX 恐慌指数"}
+	outDir := filepath.Join(f.dir, "vix")
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		rep.Err = err
+		return rep
+	}
+
+	period2 := time.Now().Unix()
+	period1 := time.Now().AddDate(-2, 0, 0).Unix()
+	u := fmt.Sprintf("https://query1.finance.yahoo.com/v7/finance/download/%%5EVIX?period1=%d&period2=%d&interval=1d&events=history", period1, period2)
+	body, err := f.get(ctx, u)
+	if err != nil {
+		rep.Err = fmt.Errorf("抓取 VIX 失败: %w", err)
+		return rep
+	}
+
+	lines := strings.Split(strings.TrimSpace(string(body)), "\n")
+	if len(lines) < 2 || !strings.Contains(lines[0], "Date") {
+		rep.Err = fmt.Errorf("VIX 返回内容异常，可能是 Yahoo 接口变动了")
+		return rep
+	}
+	if limit > 0 && len(lines)-1 > limit {
+		lines = append([]string{lines[0]}, lines[len(lines)-limit:]...)
+	}
+
+	content := strings.Join(lines, "\n")
+	target := filepath.Join(outDir, fmt.Sprintf("vix_%s.csv", time.Now().Format("20060102")))
+	if err := os.WriteFile(target, []byte(content), 0o644); err != nil {
+		rep.Err = err
+		return rep
+	}
+	rep.Files = 1
+	rep.Bytes = int64(len(content))
+	f.logf("已保存 VIX 数据，%d 条", len(lines)-1)
+	return rep
 }

@@ -39,6 +39,13 @@ review:
   min_words_cn: 10000     # 每轮要求的最少字数
   focus_years: 3
   skip_map_phase: false   # 素材少时可设 true，省一次调用
+  temperature_decay: 0.0  # 每轮温度衰减幅度，例如 0.05 即每轮降温 5%。0 不衰减
+  # round_themes:         # 可选，自定义每轮主题。不配就用默认（数据校验→跨市场传导→量化→综合）
+  #   - 全局复盘
+  #   - 数据校验与结论证伪
+  #   - 跨市场传导机制
+  #   - 量化规律提炼
+  #   - 综合结论与前瞻框架
   indicators:
     - RSI
     - MACD
@@ -55,12 +62,24 @@ fetch:
     - fomc
     - treasury
     - klines
+    # - feargreed         # 加密恐惧贪婪指数（免费无需key）
+    # - coingecko         # CoinGecko 市值数据（免费无需key，有速率限制）
+    # - vix               # VIX 恐慌指数（免费无需key）
   klines:
     symbols:
       - BTCUSDT
       - ETHUSDT
     interval: 1h
     limit: 2000
+  feargreed:
+    limit: 365            # 取最近多少天
+  coingecko:
+    coins:                # 币种ID，Coingecko 的 coin id
+      - bitcoin
+      - ethereum
+    days: 365
+  vix:
+    days: 500             # 数据点数
 
 git:
   enabled: true
@@ -78,6 +97,9 @@ log:
   max_dump_chars: 0       # 0 表示不截断
   console_color: true
   keep_days: 30
+
+report:
+  format: markdown        # markdown / json / html / all（all 输出三种格式）
 `
 
 var materialGuides = map[string]string{
@@ -158,5 +180,32 @@ PDF 能直接读，但扫描件读不出来，那种先做 OCR 转成 txt。
 - 欧盟 MiCA 原文
 
 原文 PDF 或 txt 都行。法案通常很长，程序会自动切片处理，不会丢内容。
+`,
+
+	"feargreed/说明.md": `# 加密恐惧贪婪指数
+
+数据来源 alternative.me，完全免费无需密钥，每天凌晨更新一次（UTC）。
+数值 0 表示极度恐惧，100 表示极度贪婪。
+
+跑 ` + "`macro-review -fetch`" + ` 自动拉取，在 fetch.sources 里加 feargreed 即可。
+`,
+
+	"coingecko/说明.md": `# CoinGecko 市值与成交量
+
+CoinGecko 免费 API，无需密钥。默认拉 BTC / ETH 的市值和成交量历史。
+免费层有速率限制（每分钟 10-30 次），-fetch 会自动控速。
+
+在 config.yaml 里可以加更多币种：
+  fetch:
+    coingecko:
+      coins: [bitcoin, ethereum, tether, usd-coin]
+`,
+
+	"vix/说明.md": `# VIX 恐慌指数
+
+数据来源 Yahoo Finance 历史数据接口，免费公开无需密钥。
+衡量标普 500 期权隐含波动率，>30 通常表示市场恐慌。
+
+跑 ` + "`macro-review -fetch`" + ` 自动拉取近两年日线数据。
 `,
 }
