@@ -141,39 +141,39 @@ func writeJSON(outDir string, m Meta) ([]string, error) {
 		Docs     []string `json:"docs"`
 	}
 	type jsonOutput struct {
-		Project     string      `json:"project"`
-		Model       string      `json:"model"`
-		Mocked      bool        `json:"mocked"`
-		StartedAt   string      `json:"started_at"`
-		TotalFiles  int         `json:"total_files"`
-		TotalChars  int         `json:"total_chars"`
-		TotalBytes  int64       `json:"total_bytes"`
-		ChunkCount  int         `json:"chunk_count"`
-		TotalCalls  int         `json:"total_calls"`
-		TotalTokens int         `json:"total_tokens"`
-		ElapsedMs   int64       `json:"elapsed_ms"`
-		Rounds      []jsonRound `json:"rounds"`
-		MapResults  []string    `json:"map_results,omitempty"`
-		Chunks      []jsonChunk `json:"chunks"`
-		Skipped     []string    `json:"skipped,omitempty"`
+		Project     string         `json:"project"`
+		Model       string         `json:"model"`
+		Mocked      bool           `json:"mocked"`
+		StartedAt   string         `json:"started_at"`
+		TotalFiles  int            `json:"total_files"`
+		TotalChars  int            `json:"total_chars"`
+		TotalBytes  int64          `json:"total_bytes"`
+		ChunkCount  int            `json:"chunk_count"`
+		TotalCalls  int            `json:"total_calls"`
+		TotalTokens int            `json:"total_tokens"`
+		ElapsedMs   int64          `json:"elapsed_ms"`
+		Rounds      []jsonRound    `json:"rounds"`
+		MapResults  []string       `json:"map_results,omitempty"`
+		Chunks      []jsonChunk    `json:"chunks"`
+		Skipped     []string       `json:"skipped,omitempty"`
 		ByCategory  map[string]int `json:"by_category"`
 	}
 
 	out := jsonOutput{
-		Project:    m.ProjectName,
-		Model:      m.Model,
-		Mocked:     m.Result.Mocked,
-		StartedAt:  m.StartedAt.Format(time.RFC3339),
-		TotalFiles: m.Stats.Files,
-		TotalChars: m.Stats.TotalChars,
-		TotalBytes: m.Stats.TotalBytes,
-		ChunkCount: m.Result.ChunkCount,
-		TotalCalls: m.Result.TotalCalls,
+		Project:     m.ProjectName,
+		Model:       m.Model,
+		Mocked:      m.Result.Mocked,
+		StartedAt:   m.StartedAt.Format(time.RFC3339),
+		TotalFiles:  m.Stats.Files,
+		TotalChars:  m.Stats.TotalChars,
+		TotalBytes:  m.Stats.TotalBytes,
+		ChunkCount:  m.Result.ChunkCount,
+		TotalCalls:  m.Result.TotalCalls,
 		TotalTokens: m.Result.TotalTokens,
-		ElapsedMs:  m.Result.Elapsed.Milliseconds(),
-		MapResults: m.Result.MapResults,
-		Skipped:    m.Stats.Skipped,
-		ByCategory: m.Stats.ByCategory,
+		ElapsedMs:   m.Result.Elapsed.Milliseconds(),
+		MapResults:  m.Result.MapResults,
+		Skipped:     m.Stats.Skipped,
+		ByCategory:  m.Stats.ByCategory,
 	}
 	for _, r := range m.Result.Rounds {
 		out.Rounds = append(out.Rounds, jsonRound{

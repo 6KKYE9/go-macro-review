@@ -320,6 +320,133 @@ review:
 	}
 }
 
+func TestInlineMapSimple(t *testing.T) {
+	// 单层内联映射
+	p := writeTemp(t, `report: {format: json}`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Report.Format != "json" {
+		t.Errorf("format = %q", c.Report.Format)
+	}
+}
+
+func TestInlineMapMultiple(t *testing.T) {
+	// 多个 key=value 对，不同类型
+	p := writeTemp(t, `model: {base_url: 'https://x.com', temperature: 0.7, max_tokens: 4096, concurrency: 5}`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Model.BaseURL != "https://x.com" {
+		t.Errorf("base_url = %q", c.Model.BaseURL)
+	}
+	if c.Model.Temperature != 0.7 {
+		t.Errorf("temperature = %v", c.Model.Temperature)
+	}
+	if c.Model.MaxTokens != 4096 {
+		t.Errorf("max_tokens = %d", c.Model.MaxTokens)
+	}
+	if c.Model.Concurrency != 5 {
+		t.Errorf("concurrency = %d", c.Model.Concurrency)
+	}
+}
+
+func TestInlineMapCommaInQuotes(t *testing.T) {
+	// 引号里的逗号不该被当成分隔符
+	p := writeTemp(t, `git: {commit_message: "自动提交: 数据更新, 复盘已完成", branch: main}`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Git.CommitMessage != "自动提交: 数据更新, 复盘已完成" {
+		t.Errorf("commit_message = %q", c.Git.CommitMessage)
+	}
+	if c.Git.Branch != "main" {
+		t.Errorf("branch = %q", c.Git.Branch)
+	}
+}
+
+func TestInlineMapEmpty(t *testing.T) {
+	// 空内联 map 不该崩，取默认值
+	p := writeTemp(t, `report: {}`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Report.Format != "markdown" {
+		t.Errorf("空内联时 format 应为默认 markdown，实际 %q", c.Report.Format)
+	}
+}
+
+func TestInlineMapCompactConfig(t *testing.T) {
+	// smoke test 里用的那种极简写法，关键字段都要读到
+	p := writeTemp(t, `
+project:
+  name: 紧凑测试
+paths: {materials: mat, reports: rep, logs: lg}
+model: {base_url: 'https://api.x.com', api_key: '', name: gpt, temperature: 0.5, max_tokens: 8192}
+context: {max_tokens: 100000, reserve_output: 8000}
+review: {rounds: 3, min_words_cn: 500, focus_years: 2, temperature_decay: 0.05}
+report: {format: all}
+git: {enabled: false}
+log: {level: error}
+`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Project.Name != "紧凑测试" {
+		t.Errorf("name = %q", c.Project.Name)
+	}
+	if c.Paths.Materials != "mat" {
+		t.Errorf("materials = %q", c.Paths.Materials)
+	}
+	if c.Paths.Reports != "rep" {
+		t.Errorf("reports = %q", c.Paths.Reports)
+	}
+	if c.Model.BaseURL != "https://api.x.com" {
+		t.Errorf("base_url = %q", c.Model.BaseURL)
+	}
+	if c.Model.Name != "gpt" {
+		t.Errorf("name = %q", c.Model.Name)
+	}
+	if c.Model.Temperature != 0.5 {
+		t.Errorf("temperature = %v", c.Model.Temperature)
+	}
+	if c.Model.MaxTokens != 8192 {
+		t.Errorf("max_tokens = %d", c.Model.MaxTokens)
+	}
+	if c.Context.MaxTokens != 100000 {
+		t.Errorf("context max_tokens = %d", c.Context.MaxTokens)
+	}
+	if c.Context.ReserveOutput != 8000 {
+		t.Errorf("reserve_output = %d", c.Context.ReserveOutput)
+	}
+	if c.Review.Rounds != 3 {
+		t.Errorf("rounds = %d", c.Review.Rounds)
+	}
+	if c.Review.MinWordsCN != 500 {
+		t.Errorf("min_words_cn = %d", c.Review.MinWordsCN)
+	}
+	if c.Review.FocusYears != 2 {
+		t.Errorf("focus_years = %d", c.Review.FocusYears)
+	}
+	if c.Review.TemperatureDecay != 0.05 {
+		t.Errorf("temperature_decay = %v", c.Review.TemperatureDecay)
+	}
+	if c.Report.Format != "all" {
+		t.Errorf("format = %q", c.Report.Format)
+	}
+	if c.Git.Enabled {
+		t.Error("git.enabled 应为 false")
+	}
+	if c.Log.Level != "error" {
+		t.Errorf("log.level = %q", c.Log.Level)
+	}
+}
+
 func TestTemperatureDecayValidRange(t *testing.T) {
 	p := writeTemp(t, `
 review:
@@ -341,4 +468,3 @@ review:
 		t.Errorf("decay 应为 0，实际 %v", c2.Review.TemperatureDecay)
 	}
 }
-

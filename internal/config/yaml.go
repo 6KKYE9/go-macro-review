@@ -78,6 +78,8 @@ func parseYAML(path string) (*node, error) {
 		parent.children[key] = child
 		if val != "" {
 			child.value = unquote(val)
+			// {key: val, ...} 内联式映射，拆成子节点挂到 child 上
+			parseInlineMap(child, val)
 		}
 		stack = append(stack, frame{indent: indent, n: child})
 	}
@@ -176,6 +178,69 @@ func (n *node) bool(def bool, path ...string) bool {
 		return false
 	}
 	return def
+}
+
+// parseInlineMap 处理 {key: val, ...} 这种 YAML 内联映射。
+// 缩进式 YAML 没法把多层嵌套写在一行，所以配置文件里用这种写法省行数。
+// 值里可能再包一层内联 map，递归处理（但太深没啥意义，本项目用不上）。
+func parseInlineMap(n *node, val string) {
+	val = strings.TrimSpace(val)
+	if !strings.HasPrefix(val, "{") || !strings.HasSuffix(val, "}") {
+		return
+	}
+	inner := strings.TrimSpace(val[1 : len(val)-1])
+	if inner == "" {
+		return
+	}
+	for _, part := range splitCSV(inner) {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		idx := strings.Index(part, ":")
+		if idx < 0 {
+			continue
+		}
+		k := strings.TrimSpace(part[:idx])
+		v := strings.TrimSpace(part[idx+1:])
+		child := newNode()
+		child.value = unquote(v)
+		n.children[k] = child
+		n.order = append(n.order, k)
+		parseInlineMap(child, v)
+	}
+}
+
+// splitCSV 按逗号切字符串，但引号里的逗号不切（否则会切坏 "hello, world"）。
+func splitCSV(s string) []string {
+	var parts []string
+	var cur strings.Builder
+	inSingle, inDouble := false, false
+	for _, r := range s {
+		switch r {
+		case '\'':
+			if !inDouble {
+				inSingle = !inSingle
+			}
+			cur.WriteRune(r)
+		case '"':
+			if !inSingle {
+				inDouble = !inDouble
+			}
+			cur.WriteRune(r)
+		case ',':
+			if !inSingle && !inDouble {
+				parts = append(parts, cur.String())
+				cur.Reset()
+				continue
+			}
+			cur.WriteRune(r)
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	parts = append(parts, cur.String())
+	return parts
 }
 
 func (n *node) strList(path ...string) []string {

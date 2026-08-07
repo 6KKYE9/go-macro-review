@@ -230,11 +230,11 @@ func runFetch(ctx context.Context, cfg *config.Config, log *logx.Logger) error {
 	log.Section("采集公开数据")
 	f := fetcher.New(cfg.Paths.Materials, cfg.Fetch.ProxyURL, log.Infof)
 	reports := f.Run(ctx, fetcher.RunOptions{
-		Sources:      cfg.Fetch.Sources,
-		FOMCFrom:     cfg.Fetch.FOMCFrom,
-		KlineSymbols: cfg.Fetch.Klines.Symbols,
-		KlineInterval: cfg.Fetch.Klines.Interval,
-		KlineLimit:   cfg.Fetch.Klines.Limit,
+		Sources:        cfg.Fetch.Sources,
+		FOMCFrom:       cfg.Fetch.FOMCFrom,
+		KlineSymbols:   cfg.Fetch.Klines.Symbols,
+		KlineInterval:  cfg.Fetch.Klines.Interval,
+		KlineLimit:     cfg.Fetch.Klines.Limit,
 		FearGreedLimit: cfg.Fetch.FearGreed.Limit,
 		CoinGeckoCoins: cfg.Fetch.CoinGecko.Coins,
 		CoinGeckoDays:  cfg.Fetch.CoinGecko.Days,
