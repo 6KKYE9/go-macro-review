@@ -1,0 +1,218 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func writeTemp(t *testing.T, content string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "c.yaml")
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestLoadMissingFileUsesDefaults(t *testing.T) {
+	c, err := Load(filepath.Join(t.TempDir(), "不存在.yaml"))
+	if err != nil {
+		t.Fatalf("配置文件不存在时不该报错: %v", err)
+	}
+	if c.Review.Rounds != 5 {
+		t.Errorf("默认轮次应为 5，得到 %d", c.Review.Rounds)
+	}
+}
+
+func TestParseNestedAndList(t *testing.T) {
+	p := writeTemp(t, `
+project:
+  name: 测试项目
+
+model:
+  base_url: https://example.com/v1
+  temperature: 0.7
+  max_tokens: 4096
+
+review:
+  rounds: 3
+  indicators:
+    - RSI
+    - MACD
+    - 资金费率
+
+fetch:
+  enabled: true
+  klines:
+    symbols:
+      - BTCUSDT
+    interval: 4h
+`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Project.Name != "测试项目" {
+		t.Errorf("name = %q", c.Project.Name)
+	}
+	if c.Model.Temperature != 0.7 {
+		t.Errorf("temperature = %v", c.Model.Temperature)
+	}
+	if c.Review.Rounds != 3 {
+		t.Errorf("rounds = %d", c.Review.Rounds)
+	}
+	if len(c.Review.Indicators) != 3 || c.Review.Indicators[2] != "资金费率" {
+		t.Errorf("indicators = %v", c.Review.Indicators)
+	}
+	if !c.Fetch.Enabled {
+		t.Error("fetch.enabled 应为 true")
+	}
+	// 三层嵌套是解析器最容易出错的地方
+	if len(c.Fetch.Klines.Symbols) != 1 || c.Fetch.Klines.Symbols[0] != "BTCUSDT" {
+		t.Errorf("klines.symbols = %v", c.Fetch.Klines.Symbols)
+	}
+	if c.Fetch.Klines.Interval != "4h" {
+		t.Errorf("interval = %q", c.Fetch.Klines.Interval)
+	}
+}
+
+func TestTrailingCommentStripped(t *testing.T) {
+	p := writeTemp(t, `
+model:
+  name: gpt-4o   # 这是注释
+  base_url: https://api.example.com/v1#frag
+review:
+  rounds: 2 # 另一个注释
+`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Model.Name != "gpt-4o" {
+		t.Errorf("行尾注释没去干净: %q", c.Model.Name)
+	}
+	// URL 里的 # 前面没空格，不该被当注释切掉
+	if c.Model.BaseURL != "https://api.example.com/v1#frag" {
+		t.Errorf("URL 里的 # 被误当注释: %q", c.Model.BaseURL)
+	}
+	if c.Review.Rounds != 2 {
+		t.Errorf("rounds = %d", c.Review.Rounds)
+	}
+}
+
+func TestQuotedValues(t *testing.T) {
+	p := writeTemp(t, `
+git:
+  commit_message: "自动提交: 带冒号的消息"
+  branch: 'main'
+`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Git.CommitMessage != "自动提交: 带冒号的消息" {
+		t.Errorf("引号内含冒号的值被切坏: %q", c.Git.CommitMessage)
+	}
+	if c.Git.Branch != "main" {
+		t.Errorf("单引号没去掉: %q", c.Git.Branch)
+	}
+}
+
+func TestReserveOutputTooLarge(t *testing.T) {
+	p := writeTemp(t, `
+context:
+  max_tokens: 8000
+  reserve_output: 8000
+`)
+	if _, err := Load(p); err == nil {
+		t.Error("reserve_output 等于 max_tokens 时应该报错，否则输入没有空间")
+	}
+}
+
+func TestTooManyRoundsRejected(t *testing.T) {
+	p := writeTemp(t, `
+review:
+  rounds: 50
+`)
+	if _, err := Load(p); err == nil {
+		t.Error("轮次过多应该拦下来，不然是在烧钱")
+	}
+}
+
+func TestEnvOverridesFile(t *testing.T) {
+	p := writeTemp(t, `
+model:
+  api_key: 文件里的key
+`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Model.APIKey != "文件里的key" {
+		t.Fatalf("先确认文件读到了: %q", c.Model.APIKey)
+	}
+	t.Setenv("MACRO_API_KEY", "环境变量的key")
+	c.ApplyEnv()
+	if c.Model.APIKey != "环境变量的key" {
+		t.Errorf("环境变量应该覆盖文件: %q", c.Model.APIKey)
+	}
+}
+
+func TestMockModeWhenNoKey(t *testing.T) {
+	c, _ := Load("")
+	if !c.MockMode() {
+		t.Error("没配 key 时应进入模拟模式")
+	}
+	c.Model.APIKey = "sk-xxx"
+	if c.MockMode() {
+		t.Error("配了 key 就不该是模拟模式")
+	}
+	// 只有空格也算没配
+	c.Model.APIKey = "   "
+	if !c.MockMode() {
+		t.Error("空白 key 应视为没配")
+	}
+}
+
+func TestInputBudget(t *testing.T) {
+	c, _ := Load("")
+	c.Context.MaxTokens = 100000
+	c.Context.ReserveOutput = 8000
+	c.Context.CharsPerToken = 2.0
+	if got := c.InputBudgetTokens(); got != 92000 {
+		t.Errorf("token 预算 = %d，应为 92000", got)
+	}
+	if got := c.InputBudgetChars(); got != 184000 {
+		t.Errorf("字符预算 = %d，应为 184000", got)
+	}
+}
+
+func TestAbsPathsKeepsAbsolute(t *testing.T) {
+	c, _ := Load("")
+	abs := filepath.Join(t.TempDir(), "别的地方")
+	c.Paths.Materials = abs
+	c.Paths.Reports = "reports"
+	c.AbsPaths(`C:\base`)
+	if c.Paths.Materials != abs {
+		t.Errorf("绝对路径不该被改: %q", c.Paths.Materials)
+	}
+	if !filepath.IsAbs(c.Paths.Reports) {
+		t.Errorf("相对路径应展开为绝对: %q", c.Paths.Reports)
+	}
+}
+
+func TestBaseURLTrailingSlashTrimmed(t *testing.T) {
+	p := writeTemp(t, `
+model:
+  base_url: https://api.example.com/v1/
+`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 不去掉的话拼出来是 //chat/completions
+	if c.Model.BaseURL != "https://api.example.com/v1" {
+		t.Errorf("末尾斜杠没去掉: %q", c.Model.BaseURL)
+	}
+}
