@@ -193,11 +193,13 @@ func TestAbsPathsKeepsAbsolute(t *testing.T) {
 	abs := filepath.Join(t.TempDir(), "别的地方")
 	c.Paths.Materials = abs
 	c.Paths.Reports = "reports"
-	c.AbsPaths(`C:\base`)
+	// 用当前系统风格的绝对路径当 base，Windows 的 C:\base 在 Linux 上不算绝对路径
+	base := filepath.Join(t.TempDir(), "base")
+	c.AbsPaths(base)
 	if c.Paths.Materials != abs {
 		t.Errorf("绝对路径不该被改: %q", c.Paths.Materials)
 	}
-	if !filepath.IsAbs(c.Paths.Reports) {
+	if !filepath.IsAbs(c.Paths.Reports) || c.Paths.Reports != filepath.Join(base, "reports") {
 		t.Errorf("相对路径应展开为绝对: %q", c.Paths.Reports)
 	}
 }
